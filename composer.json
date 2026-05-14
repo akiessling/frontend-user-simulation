@@ -2,7 +2,9 @@
   "name": "plan2net/frontend-user-simulation",
   "description": "Frontend user simulation",
   "require": {
-    "typo3/cms-core": "^12"
+    "typo3/cms-backend": "^14",
+    "typo3/cms-core": "^14",
+    "typo3/cms-frontend": "^14"
   },
   "version": "1.0.0",
   "type": "typo3-cms-extension",

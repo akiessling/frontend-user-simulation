@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Plan2net\FrontendUserSimulation\Frontend\Middleware\FrontendUserAuthenticator;
 use Plan2net\FrontendUserSimulation\FrontendSimulationAuthenticationService;
 use TYPO3\CMS\Core\Utility\ExtensionManagementUtility;

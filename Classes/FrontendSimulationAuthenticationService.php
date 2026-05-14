@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plan2net\FrontendUserSimulation;
 
+use TYPO3\CMS\Core\Database\Connection;
 use Doctrine\DBAL\Exception;
 use Psr\Http\Message\ServerRequestInterface;
 use TYPO3\CMS\Core\Authentication\AbstractAuthenticationService;
@@ -24,27 +25,40 @@ final class FrontendSimulationAuthenticationService extends AbstractAuthenticati
     private ServerRequestInterface $request;
 
     public function __construct(
-        private readonly VerificationHashService $verificationHashService
+        private readonly VerificationHashService $verificationHashService,
+        private readonly ConnectionPool $connectionPool
     ) {
     }
 
+    /**
+     * @param array<string, mixed> $loginData
+     * @param array<string, mixed> $authInfo
+     */
     public function initAuth($mode, $loginData, $authInfo, $pObj): void
     {
-        $this->request = $authInfo['request'];
+        $request = $authInfo['request'] ?? null;
+        if (!$request instanceof ServerRequestInterface) {
+            throw new \RuntimeException('No request available for frontend user simulation authentication', 1149818627);
+        }
+
+        $this->request = $request;
         parent::initAuth($mode, $loginData, $authInfo, $pObj);
     }
 
     /**
+     * @param array<string, mixed> $user
      * @throws Exception
      */
     public function authUser(array $user): int
     {
         $statusCode = self::STATUS_CODE_UNAUTHENTICATED;
 
-        if (empty(self::$user)) {
+        if (self::$user === null || self::$user === []) {
             $this->getUser();
         }
-        if (isset(self::$user['uid']) && (int) self::$user['uid'] === (int) $user['uid']) {
+        $simulatedUserId = self::$user['uid'] ?? null;
+        $userId = $user['uid'] ?? null;
+        if (is_numeric($simulatedUserId) && is_numeric($userId) && (int)$simulatedUserId === (int)$userId) {
             $statusCode = self::STATUS_CODE_AUTHENTICATED;
         }
 
@@ -52,37 +66,56 @@ final class FrontendSimulationAuthenticationService extends AbstractAuthenticati
     }
 
     /**
+     * @return array<string, mixed>|false
      * @throws Exception
      */
     public function getUser(): array|false
     {
         $user = [];
-        $arguments = $this->request->getQueryParams()['tx_frontendusersimulation'] ?? [];
-        if (!isset($arguments['verification'])) {
+        $arguments = $this->request->getQueryParams()['tx_frontendusersimulation'] ?? null;
+        if (!is_array($arguments)) {
+            return false;
+        }
+
+        $verificationHash = $arguments['verification'] ?? null;
+        if (!is_string($verificationHash) || $verificationHash === '') {
             return false;
         }
 
         $cookieName = BackendUserAuthentication::getCookieName();
-        if (empty($_COOKIE[$cookieName])) {
-            throw new \RuntimeException('No backend cookie found');
+        $sessionId = $_COOKIE[$cookieName] ?? null;
+        if (!is_string($sessionId) || $sessionId === '') {
+            throw new \RuntimeException('No backend cookie found', 1149818621);
         }
 
-        $sessionId = $_COOKIE[$cookieName];
-        $verificationHash = $arguments['verification'];
         unset($arguments['verification']);
-        if ($this->verificationHashService->generateVerificationHash($sessionId, $arguments) === $verificationHash && $arguments['timeout'] > time()) {
-            self::$user = $user = $this->queryUserData($arguments['userid']);
+        $timeout = $arguments['timeout'] ?? null;
+        $userId = $arguments['userid'] ?? null;
+        if (!is_numeric($timeout) || !is_numeric($userId)) {
+            return false;
         }
 
-        return !empty($user) ? $user : false;
+        $hashArguments = [
+            'userid' => (string)$userId,
+            'timeout' => (string)$timeout,
+        ];
+        if (
+            $this->verificationHashService->generateVerificationHash($sessionId, $hashArguments) === $verificationHash
+            && (int)$timeout > time()
+        ) {
+            self::$user = $user = $this->queryUserData((int)$userId);
+        }
+
+        return $user === null || $user === [] ? false : $user;
     }
 
     /**
+     * @return array<string, mixed>|null
      * @throws Exception
      */
-    public function queryUserData($userid): ?array
+    public function queryUserData(int $userid): ?array
     {
-        $queryBuilder = GeneralUtility::makeInstance(ConnectionPool::class)?->getQueryBuilderForTable('fe_users');
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable('fe_users');
         $queryBuilder->getRestrictions()
             ->removeAll()
             ->add(GeneralUtility::makeInstance(DeletedRestriction::class))
@@ -91,7 +124,7 @@ final class FrontendSimulationAuthenticationService extends AbstractAuthenticati
             ->select('*')
             ->from('fe_users')
             ->where(
-                $queryBuilder->expr()->eq('uid', $queryBuilder->createNamedParameter($userid, \PDO::PARAM_INT))
+                $queryBuilder->expr()->eq('uid', $queryBuilder->createNamedParameter($userid, Connection::PARAM_INT))
             )
             ->setMaxResults(1)
             ->executeQuery()
